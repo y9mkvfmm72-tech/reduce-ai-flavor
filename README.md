@@ -22,7 +22,7 @@
 
 ---
 
-## 八层泄漏诊断
+## 九层泄漏诊断
 
 | 层 | 查什么 |
 |---|---|
@@ -34,6 +34,7 @@
 | 6 闭合 | 正文断言与自己的表格是否对得上；正文提到的图是否存在 |
 | 7 修辞 | 成对破折号、三段式标记、每段末句收束、镜像段落 |
 | 8 版式 | 段首加粗标签、标题下横线、全大写字距 kicker、灰底表头、公式与正文不同族、分页塌方、无页码 |
+| 9 管道 | 这份 .docx 在 Word 里编辑过吗：rsid 会话、TotalTime、Application、创建→修改间隔 |
 
 不同文类命中的层不一样，所以有**文类路由**：实验记录本看重 4/6 层，短答题看重 3/7 层，课程论文看重 2/5 层。`flavor_audit.py --genre` 用来选文类。
 
@@ -101,6 +102,28 @@ python scripts/layout_audit.py report.html
 
 实测同一份报告 v1 → v2（文字一个没改）：加粗 8.8%→3.2%、段首标签 6→0、最大页底留白 91%→23%、页码 0/7→7/7、灰底块 21→0；整体由 **5 STRIP / 2 PASS** 转为 **1 REVIEW / 6 PASS**。
 
+### docx_provenance.py —— 这份 .docx 在 Word 里编辑过吗
+
+```bash
+python scripts/docx_provenance.py 定稿.docx
+python scripts/docx_provenance.py 定稿.docx --json
+```
+
+跟前四个脚本问的不是同一件事。前四个看**内容**，这个看**文件是怎么产生的**：Word 每次保存会话会在 run 上盖一个 `w:rsid`、在 `settings.xml` 的 `<w:rsids>` 里记一条会话，`app.xml` 的 `TotalTime` 记累计编辑分钟，`modified` 每晚一次保存就更新。脚本生成的 .docx 这四样全空。
+
+| | rsid 会话 | run 标记 | TotalTime | 创建→修改 | 判定 |
+|---|---|---|---|---|---|
+| Word 手打 1200 词报告 | 7 | 201 | 6 min | 20 min | **TYPED 13/13** |
+| 脚本生成的同题报告 | 0 | 0 | 无 | **0.001 s** | **CONVERTED 0/13** |
+
+**读数三条，缺一条就会用错：**
+
+1. **CONVERTED 不是指控。** 用计算脚本排版生成实验报告完全合理——公式、图表、表格用脚本比手打靠谱。它只排除"在 Word 里一个字一个字敲出来"这个假设。
+2. **TYPED 不是清白。** 把 AI 写的段落粘进 Word 再改两处，rsid 照样几百个。它只说明这份文件经过 Word 编辑器。
+3. **UNKNOWN 很常见。** 文件过一遍转换器就丢光 `docProps`，这时候这层不提供任何信息。
+
+`flavor_audit.py` 会自动顺带跑这一层（`.docx` 才有），单独跑它只是为了看 `--json` 里的明细。
+
 ### pdftext.py —— 顺手带的 PDF 取文
 
 ```bash
@@ -110,6 +133,37 @@ python scripts/pdftext.py input.pdf [output.txt]
 处理 Word / LibreOffice 导出的 Identity-H 子集字体，走 `/ToUnicode` CMap 还原 Unicode。
 
 ---
+
+## v1.4 更新（2026-10-28）
+
+新增**第 9 层：文件管道**——问的不是"文字像不像 AI"，而是"这份 .docx 到底在 Word 里编辑过吗"。
+
+来源是一次实测对比，两份文档来自同一门课：
+
+| | rsid 会话 | run 标记 | TotalTime | Application | 创建→修改 | 判定 |
+|---|---|---|---|---|---|---|
+| `LAB BOOK.docx`（手打） | 7 | 201 | 6 min | Microsoft Office Word | 20 min | **TYPED 13/13** |
+| 排版精良的报告导出件 | 0 | 0 | 无 | 无 | **0.001 s** | **CONVERTED 0/13** |
+
+前八层对这个差别一无所知——那份导出件的文字层拿到了"倾向人工撰写 10.3%"。
+
+**新增**
+
+- `scripts/docx_provenance.py`：纯标准库，三态判定（TYPED / CONVERTED / UNKNOWN）+ 加权得分。
+- `flavor_audit.py` 自动顺带跑第 9 层（`.docx` 才有）。
+- `tests/test_smoke.py` 增加 7 个用例（共 23 个）。
+
+**修了一个真 bug**
+
+`rsidRoot` 查错了文件：`<w:rsids>` 会话表和 `w:rsidRoot` 在 **`settings.xml`**，
+不在 `document.xml`（后者只有 run 上的 `w:rsid`）。修之前真手打文档也被判
+"无 rsidRoot"，得分 11/13；修之后 13/13。
+
+**三条读数纪律**（写进 SKILL.md，因为这层最容易用错）
+
+1. **CONVERTED 不是指控** —— 脚本排版生成报告完全合理，它只排除"手打"。
+2. **TYPED 不是清白** —— AI 段落粘进 Word 后 rsid 照样几百个。
+3. **UNKNOWN 很常见** —— 过了转换器就丢光 `docProps`。
 
 ## v1.3 更新（2026-10-23）
 
@@ -141,16 +195,17 @@ python scripts/pdftext.py input.pdf [output.txt]
 
 ```
 reduce-ai-flavor/
-├── SKILL.md                  # 主体：八层诊断、文类路由、改写配方、HTML→PDF 重排配方、陷阱表、交付清单
+├── SKILL.md                  # 主体：九层诊断、文类路由、改写配方、HTML→PDF 重排配方、陷阱表、交付清单
 ├── scripts/
-│   ├── flavor_audit.py       # 像不像模型写的（1–7 层）
+│   ├── flavor_audit.py       # 像不像模型写的（1–7 层，顺带报第 9 层）
 │   ├── layout_audit.py       # 版式像不像模板/网页导出（第 8 层，读 PDF 或 HTML）
 │   ├── consistency.py        # 断言与表格/图是否闭合（第 6 层）
 │   ├── overlap.py            # 与参考稿的相似度
+│   ├── docx_provenance.py    # 这份 .docx 在 Word 里编辑过吗（第 9 层）
 │   ├── docxfallback.py       # 无 python-docx 时的标准库 docx 读取
 │   └── pdftext.py            # 无依赖 PDF 取文
 └── tests/
-    └── test_smoke.py         # v1.3 误报回归（16 个用例）
+    └── test_smoke.py         # 误报回归（23 个用例）
 ```
 
 `SKILL.md` 是主体，脚本只是量尺。先读第 0 节判场景，别上来就跑脚本。

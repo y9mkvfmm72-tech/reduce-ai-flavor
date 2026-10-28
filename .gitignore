@@ -25,6 +25,8 @@ desktop.ini
 *.tmp
 ~$*.docx
 ~$*.xlsx
+tests/_fixtures/
+tests/_tmp/
 
 # 本地测试文档（不要提交真实作业与实验数据）
 /test/

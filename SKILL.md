@@ -1,10 +1,10 @@
 ---
 name: reduce-ai-flavor
-version: 1.3.0
-description: 把 AI 参与过的学生文档改到"看不出是 AI 做的"。覆盖实验记录本、实验报告、实习报告、课程论文、读书报告、文献综述、开题报告、毕业论文、实验问答题、汇报与答辩讲稿——凡是署名交给老师、助教或答辩委员会的东西。含八层泄漏诊断（词汇 / 论证 / 节奏 / 叙事 / 文件 / 闭合 / 修辞 / 版式）、文类路由（哪几层对该文类算证据）、中英文字反模式、模式 A/B/C、docx run 级改写、补图与逐格验收，以及四个可量化脚本：flavor_audit.py（像不像模型写的，`--genre` 选文类）、layout_audit.py（版式像不像模板 / 网页导出，读 PDF 或 HTML）、consistency.py（说的和表对不对得上）、overlap.py（像不像抄参考稿）。
+version: 1.4.0
+description: 把 AI 参与过的学生文档改到"看不出是 AI 做的"。覆盖实验记录本、实验报告、实习报告、课程论文、读书报告、文献综述、开题报告、毕业论文、实验问答题、汇报与答辩讲稿——凡是署名交给老师、助教或答辩委员会的东西。含九层泄漏诊断（词汇 / 论证 / 节奏 / 叙事 / 文件 / 闭合 / 修辞 / 版式 / 文件管道）、文类路由（哪几层对该文类算证据）、中英文字反模式、模式 A/B/C、docx run 级改写、补图与逐格验收，以及五个可量化脚本：flavor_audit.py（像不像模型写的，`--genre` 选文类，顺带报第 9 层）、layout_audit.py（版式像不像模板 / 网页导出，读 PDF 或 HTML）、consistency.py（说的和表对不对得上）、overlap.py（像不像抄参考稿）、docx_provenance.py（这份 .docx 在 Word 里编辑过吗：rsid 会话 / TotalTime / 创建→修改间隔）。
 whenToUse: 用户说"降 AI 味/去 AI 感/别像 AI 写的/AI 味重吗/这个答案 AI 味重吗/这段像不像 AI/查重/和参考稿太像/交上去看不出是 AI"，或说"排版是不是特有 AI 味/一眼假/版式太整齐/这格式像不像模板/表格太丑/加粗太多/没有页码"，或问实验记录本、实验报告、实习报告、课程论文、读书报告、文献综述、开题报告、毕业论文、实验问答题、答辩讲稿、小组作业里任何一份"读起来不像我写的"。
 metadata:
-  verified: 2026-10-23
+  verified: 2026-10-28
   source_cases:
     - 黑体辐射 lab book：AI 写分析段 → 去论证味（v2→v3）
     - 同一份 lab book 的 v1→v2：三处断言与自己的表不符（nearly the same / integrating gives the total / K(λ) of Table 1）
@@ -14,6 +14,7 @@ metadata:
     - 密立根油滴实验报告（EN，7 页 HTML→PDF）：文字七层几乎全 PASS，但第 8 层 5 项 STRIP——段首加粗 27 处、Cambria 正文配 Computer Modern 公式、p7 空 87%、无页码、21 个灰底块
     - 密立根油滴实验报告（CN/EN，4/5 页）：段首加粗 14→0；元话语 2→0；分号 9→3 / 21→5；第一人称 0→3 / 1→18；[6] 10 表 0 题注 → 4 表 4 题注；8.2 5 字体名 → 2 家族 + 数学字体
     - v1.3 脚本误报回归：公式排版表、中文题注、字体名归一、页脚页码、表头加粗、中文第一人称、编号步骤镜像、only 大小写
+    - v1.4 第 9 层来源案例：`LAB BOOK.docx`（Word 手打）rsid 会话 7 / run 标记 201 / TotalTime 6 min / 创建→修改 20 min → TYPED 13/13；同一实验的报告导出件 rsid 0 / TotalTime 无 / Application 空 / 创建→修改 0.001 s → CONVERTED 0/13
   measured:
     - 套话 0/38、sd/mean 0.52 仍像 AI；defence 4→0、meta 1→0、clock 0→2 后通过
     - 断言与表矛盾 3 处 → 0；符号残留（σ/δ）1 处 → 0；交叉引用错 1 处 → 0
@@ -23,6 +24,7 @@ metadata:
     - 第 8 层实测（同一份报告 v1→v2，文字一个没改）：加粗 8.8%→3.2%、段首标签 6→0、字体族 KaTeX-only→Cambria Math 混用、最大页底留白 91%→23%、页码 0/7→7/7、灰底块 21→0、图 0→2；`layout_audit.py` 由 5 STRIP / 2 PASS 转为 1 REVIEW / 6 PASS
     - 密立根报告 v1→v2：中文 4 页、英文 5 页；版式 0 越界；图 300 dpi；关键数字全部复核；`flavor_audit [6]` 由 STRIP 转 PASS
     - 16 个单元测试覆盖中文题注、字体归一、页脚页码、中文第一人称、编号步骤镜像、`Table 2` 不算页码
+    - v1.4 新增 7 个测试：TYPED / CONVERTED 两向、rsid 会话从 settings.xml 读、亚秒时间戳差、孤儿 comments、文件缺失、flavor_audit 能导入 provenance（共 23 个，全通过）
 ---
 
 # 降低 AI 味道
@@ -81,6 +83,7 @@ metadata:
 | 6 闭合 | 断言与自己的表 / 符号 / 交叉引用对不上；图与表缺失 | "几乎不变 / 等于总量 / 见 Table N"经不起复算；正文描述曲线而文件 0 张图 | 高（最硬） |
 | 7 修辞 | 成对破折号、倒装、隐喻、对偶、三段式标记、预告式列举、括号补充、镜像段落、收束句 | 句子在替自己修辞，不是在答题 | 高（短答题主判据） |
 | 8 版式 | 段首加粗标签、h2 下横线、全大写字距 kicker、灰阶零强调色、左框提示块、表格全居中 + 灰底表头、公式与正文不同族、分页塌方、无页码、零图 | `layout_audit.py` 数；**不看字句** | 高（机械，且常常是唯一亮的一层） |
+| 9 文件管道 | 这份 .docx 在 Word 里编辑过吗：rsid 会话、TotalTime、Application、创建→修改间隔 | `docx_provenance.py` 数；`flavor_audit.py` 顺带报 | 高（机械，但只说明管道，不说明作者） |
 
 **第 7 层是为"没有表、没有图、没有时间戳"的文本准备的。** 七道短答题实测：第 1 层 0 命中、第 3 层 sd/mean 0.39–0.52、第 2 层 defence 0 / meta 0–1——前六层几乎全 PASS，但抽样三题的第 7 层信号仍有 2 / 6 / 7 个。这一层的信号不靠词表，靠**结构**：一句话里两个破折号、`Only under X are Y valid` 这种倒装、`is the bridge between A and B` 这种隐喻、两段用同一个句子骨架、每段末句都在替结论收口。
 
@@ -103,6 +106,23 @@ metadata:
 **第 8 层是唯一一层完全不看字句的。** 前七层问"这段话像不像模型写的"，第 8 层问"这份文件像不像模板 / 网页打印 / Markdown 导出的"。两者可以完全脱钩——实测过一份 7 页英文实验报告：套话 0 命中、sd/mean 0.75（比多数人写得还不均匀）、defence 只有 1 句，文字层几乎全 PASS；但版式一眼 AI：27 个"短加粗标签 + 普通句"、每个 h2 底下一条 1px 灰线、`letter-spacing: 1.2px` 的全大写 kicker、7 级灰阶零强调色、左框 + 浅灰底的提示块、表格全居中配 `#efefef` 表头、正文 Cambria 配 Computer Modern 公式、第 7 页只剩两行、7 页没有页码、0 张图。
 
 **这一层的价值在于：修它一个字都不用改。** 前七层要删句、改写、补记录，第 8 层只要动 CSS / 样式表 / 分页设置。反过来，版式不改，文字改到完美也没用——老师翻开第一页看到的是 27 个加粗标签和一条条标题下横线，不是你的句法。
+
+**第 9 层问的是"这份文件是怎么产生的"，不是"这段文字像不像 AI"。** 两者正交，而且常常互相矛盾：
+
+| 文档 | rsid 会话 | TotalTime | Application | 创建→修改 | 判定 |
+|---|---|---|---|---|---|
+| `LAB BOOK.docx`（Word 里敲的） | **7**（201 处 run 标记） | 6 分钟 | Microsoft Office Word | 20 分钟 | TYPED 13/13 |
+| `B28OL_..._轩.docx`（脚本生成） | **0** | 无 | 无 | **0.001 秒** | CONVERTED 0/13 |
+
+Word 在每个保存会话里给 run 盖一个 `w:rsid`，在一次会话列表 `<w:rsids>` 里记一条；手打一份 1200 词报告会攒到几十上百个，`TotalTime` 记累计编辑分钟，`created` 和 `modified` 至少差几分钟。脚本生成的 .docx 四个信号全空，`created` 与 `modified` 由同一次调用写成、差不到 1 毫秒。
+
+**这一层最容易用错，务必按下面三条读：**
+
+1. **CONVERTED 不是指控。** 用计算脚本排版生成实验报告完全合理——公式、图表、表格用脚本比手打靠谱。它只排除"在 Word 里一个字一个字敲出来"这个假设。
+2. **TYPED 不是清白。** 把 AI 写的段落粘进 Word 再顺手改两处，rsid 照样几百个。第 9 层通过 ≠ 文字是人写的；它只说明这份文件经过 Word 编辑器。
+3. **UNKNOWN 很常见。** 文件过一遍转换器就会丢光 `docProps`。这时候第 9 层不提供任何信息，别硬读。
+
+写结论时的正确措辞是「文字层面 10.3%（倾向人工）；文档层面无 Word 编辑痕迹，是脚本生成或格式转换——这不指向 AI 代写，但排除了'手打'」，而不是「这份是 AI 写的」。
 
 ## 2 铁律
 
@@ -456,16 +476,17 @@ KaTeX 走 CDN 时，导出前必须 `page.wait_for_selector(".katex")` 再等 1 
   - **LibreOffice Kit 不覆盖已存在的输出**：报 `EEXIST: file already exists`。先删旧 PDF 再导出，或换新文件名——不要误判成文档坏了。
 - 清 U+2060 会让 PDF 里 `800 –2500` 的空隙消失，这是顺带的好处。
 
-## 10 量化验收：四个脚本，四个问题
+## 10 量化验收：五个脚本，五个问题
 
 | 脚本 | 回答的问题 | 输出 |
 |---|---|---|
-| `flavor_audit.py` | 这段文字像不像模型写的？ | 七层 PASS / REVIEW / STRIP + 具体句子；`--genre` 选文类（notebook / report / answer / paper / thesis / talk），该文类不适用的层标 `n/a`；`--marks N` 另给句数预算 |
+| `flavor_audit.py` | 这段文字像不像模型写的？ | 七层 PASS / REVIEW / STRIP + 具体句子；`--genre` 选文类（notebook / report / answer / paper / thesis / talk），该文类不适用的层标 `n/a`；`--marks N` 另给句数预算；**第 9 层顺带报 provenance** |
 | `layout_audit.py` | 这份文件像不像模板 / 网页导出的？ | 第 8 层 8.1–8.7 PASS / REVIEW / STRIP + 逐页留白、字体家族、页码、灰底块数；读 PDF 或 HTML |
 | `consistency.py` | 说的和表对不对得上？物件齐不齐？ | 近常数行的散布、无出处的数、符号、交叉引用、缺失图/表、占位符 |
 | `overlap.py` | 这段文字是不是从参考稿来的？ | 重合度、逐字相同串、同名标题 |
+| `docx_provenance.py` | 这份 .docx 到底在 Word 里编辑过吗？ | 第 9 层：rsid 会话数、TotalTime、Application、创建→修改间隔；判 TYPED / CONVERTED / UNKNOWN |
 
-四个都要跑，但**不要混**：重合度高是抄参考稿的风险；论证 / 叙事亮红是 AI 写的风险；断言与表不符是"写句子的人没看数据"的风险；版式亮红是"没人碰过排版"的风险——四类问题四种修法，改一类不会带走另一类。**版式层最便宜，先修它。**
+五个都要跑，但**不要混**：重合度高是抄参考稿的风险；论证 / 叙事亮红是 AI 写的风险；断言与表不符是"写句子的人没看数据"的风险；版式亮红是"没人碰过排版"的风险；provenance 是"文件管道"的风险——五类问题五种修法，改一类不会带走另一类。**版式层最便宜，先修它。**
 
 **没有 python-docx 也能跑。** `flavor_audit.py` / `consistency.py` / `overlap.py` 都带 `scripts/docxfallback.py`（纯标准库解析 `word/document.xml`），`from docx import Document` 失败时自动切换：`flavor_audit.py` 不再降级成 txt（第 5/6 层照出），`consistency.py` / `overlap.py` 也不再直接拒收。实测：无网络、pip 装不上 python-docx 的机器上，三个脚本对同一份 .docx 都能出完整报告。差异只有一处 —— fallback 只读正文、表格与 `w:drawing`，不解析页眉页脚和批注。
 
@@ -482,6 +503,8 @@ python scripts/flavor_audit.py 答辩稿.txt --genre talk
 python scripts/flavor_audit.py 答案.txt --genre answer --marks 4
 python scripts/layout_audit.py 我的定稿.pdf                     # 第 8 层
 python scripts/layout_audit.py report.html                     # 或直接读源 HTML
+python scripts/docx_provenance.py 我的定稿.docx                 # 第 9 层
+python scripts/docx_provenance.py 我的定稿.docx --json          # 给脚本用
 ```
 
 **consistency.py 怎么读**（六组输出，只做提示，判断仍在人）：
@@ -558,6 +581,11 @@ python scripts/layout_audit.py report.html                     # 或直接读源
 | 灰底块误判 | booktabs 表格有 13 条横线，但 0 个灰底 | 横线是正常表格线；判据是**灰底**（表头 `#efefef` / 提示框底色） |
 | 图注算图、位图才算图 | SVG 矢量图 `get_images()` 返回 0，被判"零图" | 图数 = max(位图, 图注数)；矢量图不算位图 |
 | 公式字体只换一半 | 覆盖了 `.mathnormal`，根号还是 Computer Modern | 只覆盖字母/数字类；根号、大运算符留在 KaTeX_Size 是可接受的残留，报 REVIEW 不报 STRIP |
+| 把 CONVERTED 当"AI 写的" | 学生用脚本排版的报告被判成代写 | 第 9 层只说明管道；结论里必须写"这不指向 AI 代写" |
+| 把 TYPED 当"人写的" | AI 段落粘进 Word 后 rsid 照样几百个 | 第 9 层通过 ≠ 文字是人写的；文字层要单独判 |
+| rsid 只查 `document.xml` | 真手打文档也报"无 rsidRoot"（v1.4 修正的 bug） | `w:rsids` 会话表在 **`settings.xml`**，`document.xml` 里只有 run 上的 `w:rsid` |
+| 创建→修改差 1 毫秒当成"改得快" | 脚本一次调用写两个时间戳 | 判据是 `< 1 秒`，不是"很快"；这是同一次调用的指纹 |
+| `comments.xml` 存在却无批注 | 以为是"有批注的稿子" | 检查 `w:commentReference` 计数；0 说明是从别的文档继承的骨架 |
 
 ## 12 交付前清单
 
@@ -582,6 +610,8 @@ python scripts/layout_audit.py report.html                     # 或直接读源
 - [ ] **第 8 层：逐页页底留白 ≤15%（末页 ≤55%）；≥5 页必须有页码**
 - [ ] **第 8 层：公式字体与正文同族（或已知残留只有根号 / 大运算符）**
 - [ ] **第 8 层：`text-align:justify` 配了 `hyphens:auto`；表格文本列左对齐、数字列右对齐**
+- [ ] **第 9 层：`docx_provenance.py` 跑过；CONVERTED 已在本轮结论里写明"这是管道事实，不是代写证据"**
+- [ ] **第 9 层：没有把 TYPED 当成"文字是人写的"来用；没有把 CONVERTED 当成指控**
 - [ ] 预填稿（实验未做、数据段留白）的第 4 层 REVIEW 已确认是"还没到那一步"，没有为了消红去编时间戳
 - [ ] 同引擎重导出 PDF，逐页看过图（分页、孤行、缺字）
 - [ ] 短答题：句数 ≤ 分值×1.5；第 7 层 ≤2 个信号；无镜像段落
