@@ -61,13 +61,24 @@ def strip_subset(name: str) -> str:
 
 
 def family_of(name: str) -> str:
+    """Collapse a PostScript font name to its family.
+
+    Word writes "TimesNewRomanPS-BoldMT" / "TimesNewRomanPS-BoldItal"; all of
+    them are the same family and counting them separately made a two-family
+    document report three and trip the STRIP threshold. Style words can stack
+    ("BoldItal", "BoldItalic", "SemiBoldItalic"), so they are stripped in a
+    loop rather than once.
+    """
     n = strip_subset(name)
     # "TimesNewRomanPS-BoldMT" / "TimesNewRomanPSMT" are one family.
     n = re.sub(r"(?i)[- ]?PS(?:MT)?$", "", n)
-    n = re.sub(r"(?i)[- ]?(?:Bold|Italic|Oblique|Regular|Medium|Light|SemiBold|"
-               r"Black|Thin|Heavy)(?:MT)?$", "", n)
-    n = re.sub(r"(?i)[- ]?PS$", "", n)
-    n = re.sub(r"(?i)[- ]?MT$", "", n)
+    prev = None
+    while n and n != prev:
+        prev = n
+        n = re.sub(r"(?i)[- ]?(?:Bold|Italic|Ital|Oblique|Regular|Medium|"
+                   r"Light|SemiBold|Black|Thin|Heavy|Condensed)(?:MT)?$",
+                   "", n)
+        n = re.sub(r"(?i)[- ]?(?:PS|MT)$", "", n)
     return n or strip_subset(name)
 
 

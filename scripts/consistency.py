@@ -52,9 +52,70 @@ NAMING = [r"\bwritten as\b", r"\bhere it is written\b", r"\bdenoted\b", r"\blabe
 CAPTION = re.compile(r"^\s*(?:Table\s+|表\s*)([0-9]+|[A-Z]\d+)[.．:：]?", re.I)
 
 
+def paragraph_text(el):
+    """Plain text of a `<w:p>` element, without doubling it.
+
+    Do NOT use ``"".join(el.itertext())`` on a python-docx paragraph element.
+    ``CT_P`` overrides the lxml ``.text`` property to mean "the whole paragraph"
+    (it joins every run), and lxml's ``itertext()`` reads ``.text`` as the
+    element's own text before recursing into children. On lxml 6.x that turns a
+    13-word caption into 37 words - the paragraph text appears once as "the
+    element's text" and again run by run. The inflated count then trips the
+    "looks like body prose" guard inside ``find_caption`` and every short
+    caption is rejected, which is how a two-table report came out with
+    `MISSING-TABLE: prose cites Table 1, captions only none`.
+
+    Reading the ``w:t`` nodes directly is immune to the override and matches
+    ``Paragraph.text``.
+    """
+    return "".join(t.text or "" for t in el.iter(qn("w:t")))
+
+
 def caption_number(text):
     m = CAPTION.match(text or "")
     return m.group(1) if m else None
+
+
+def find_caption(tbl_el, max_steps=4):
+    """Number of the caption that belongs to this table, or None.
+
+    Caption-below is the lab-notebook style and caption-above the Chinese-report
+    style, so both sides are probed -- but *forward first*, because scanning
+    backwards is the direction that goes wrong: a table whose caption sits
+    below it will reach the *previous* table's caption within a few paragraphs
+    and adopt the wrong number. (Seen in a 4-table lab book: Table 2 and Table 3
+    both reported as Table 1/2.) A backward scan may therefore only look at the
+    immediately preceding paragraph, and only if the forward scan found nothing.
+
+    Both scans stop at a paragraph that reads as body prose (>= 15 words), so a
+    stray "Table 5" inside an ordinary sentence cannot be adopted either.
+    """
+    def is_prose(p):
+        return len(paragraph_text(p).split()) >= 15
+
+    # A caption is recognised by its "Table N." prefix, never by length. The
+    # length test is only there to stop a stray "Table 5" inside a body
+    # sentence from being adopted; checking the caption shape FIRST matters
+    # because a caption carrying equations ("Table 1. ...: <x> is the output")
+    # is long enough to look like prose once the m:t text is folded in.
+    sib, steps = tbl_el.getnext(), 0
+    while sib is not None and steps < max_steps:
+        if sib.tag != qn("w:p"):
+            break
+        cap = caption_number(paragraph_text(sib).strip())
+        if cap:
+            return cap
+        if is_prose(sib):
+            break
+        steps += 1
+        sib = sib.getnext()
+
+    sib = tbl_el.getprevious()
+    if sib is not None and sib.tag == qn("w:p"):
+        cap = caption_number(paragraph_text(sib).strip())
+        if cap:
+            return cap
+    return None
 
 # A cause asserted without a measured basis. Check each against the tables.
 MECHANISM = [
@@ -75,6 +136,25 @@ PLACEHOLDER = [
 FIG_REF = re.compile(r"(?:\bFig(?:ure)?\.?\s*|图\s*)(\d+)", re.I)
 CAP_FIG = re.compile(r"^\s*(?:Fig(?:ure)?\.?\s*|图\s*)(\d+)[.．:：]?", re.I)
 TAB_REF = re.compile(r"(?:\bTables?\s+|表\s*)([0-9]+|[A-Z]\d+)", re.I)
+
+STICKY = [
+    # a measurement followed straight by "of the": the head noun was cut
+    # ("the 160 mm [interval] of the theory")
+    (r"\bthe\s+\d+(?:\.\d+)?\s*(?:mm|cm|nm|µm|m|s|A|V|K)\s+of\s+the\b",
+     "'the <number><unit> of the' - the noun the measurement belonged to was "
+     "cut (the 160 mm [interval] of the theory)"),
+    # "the of", "of the of": a noun went missing between two function words
+    (r"\b(?:of|in|with|for|from)\s+the\s+of\b",
+     "'the of' - a noun went missing"),
+]
+
+# Only scars that survive the OMML fold. A preposition before a full stop is
+# NOT one of them: equations vanish from Paragraph.text, so "a multiple of
+# <e>." looks exactly like a cut sentence. Measured on 85 documents: 5 hits,
+# 5 of them equations. Also rejected: "article + full stop" (39 hits, all
+# "Appendix A."), "same function word twice" (176 hits, all normal English
+# like "of the ... of the").
+SCARS = [(re.compile(rx, re.I), note) for rx, note in STICKY]
 
 RENAME = re.compile(
     r"(?:here it is written|written as|denoted|labelled|labeled|referred to as)"
@@ -107,7 +187,22 @@ def load(path):
     if Document is None:
         sys.exit("python-docx is required")
     d = Document(path)
-    paras = [clean(" ".join(p.text.split())) for p in d.paragraphs if p.text.strip()]
+    paras = []
+    for p in d.paragraphs:
+        # Fold the OMML equations back in: Paragraph.text drops them, so a
+        # paragraph that is a display equation reads as "" and an inline
+        # equation leaves a hole ("as a multiple of ."). Same rule as
+        # flavor_audit.para_text; kept local so this script stays standalone.
+        base = p.text or ""
+        try:
+            eq = [t.text or "" for t in p._p.iter(qn("m:t"))]
+        except Exception:
+            eq = []
+        if eq:
+            joined = " ".join(x for x in eq if x.strip())
+            base = (base + " " + joined).strip() if base.strip() else joined
+        if base.strip():
+            paras.append(clean(" ".join(base.split())))
 
     body = d.element.body
     tbl_elems = [el for el in body.iterchildren() if el.tag == qn("w:tbl")]
@@ -117,27 +212,7 @@ def load(path):
         # 1-row borderless tables are equation-layout tables, not data tables.
         if len(t.rows) == 1 and sum(1 for c in t.rows[0].cells if c.text.strip()) <= 1:
             continue
-        cap = None
-        # Captions may sit above (Chinese reports) or below (lab-notebook style).
-        sib, steps = el.getprevious(), 0
-        while sib is not None and steps < 4:
-            if sib.tag != qn("w:p"):
-                break
-            cap = caption_number("".join(sib.itertext()).strip())
-            if cap:
-                break
-            steps += 1
-            sib = sib.getprevious()
-        if cap is None:
-            sib, steps = el.getnext(), 0
-            while sib is not None and steps < 4:
-                if sib.tag != qn("w:p"):
-                    break
-                cap = caption_number("".join(sib.itertext()).strip())
-                if cap:
-                    break
-                steps += 1
-                sib = sib.getnext()
+        cap = find_caption(el)
         grid = [[clean(c.text).strip() for c in r.cells] for r in t.rows]
         tables.append((cap, grid))
     return d, paras, tables
@@ -327,6 +402,31 @@ def main(path, max_claims):
     ph = [s for s in sents if any(re.search(rx, s, re.I) for rx in PLACEHOLDER)]
     for s in ph:
         print("    PLACEHOLDER: %s" % s[:150])
+
+    # ---- 7 cut scars ------------------------------------------------------
+    # Grammar residue left by deleting words. This is the failure mode of a
+    # *manual polish*, not of AI drafting: the author cut "interval" out of
+    # "agrees with the 160 mm interval of the handout", and the sentence became
+    # "agrees with the 160 mm of the theory" - still readable, now wrong.
+    # No style layer sees it, and the numbers still all match.
+    #
+    # Calibrated over the corpus and deliberately narrow: the broad version of
+    # this rule ("preposition before a full stop") fired 5 times, and all five
+    # were equations - Paragraph.text drops OMML, so "a multiple of ⟨e⟩." reads
+    # as "a multiple of .". The equations are now folded into the text before
+    # this check, which removes that whole class of false positive.
+    print("\n[7] cut scars")
+    scars = []
+    for rx, note in SCARS:
+        for m in rx.finditer(body):
+            scars.append((note, body[max(0, m.start() - 50):m.end() + 25]))
+    if scars:
+        for note, ctx in scars[:10]:
+            print("    SCAR: %s" % note)
+            print("          ...%s..." % ctx)
+    else:
+        print("    PASS: no grammar residue from a deleted word")
+
     if not (fig_refs and n_images == 0) and not ghost_tab and not ph:
         print("    PASS: no missing figure/table, no placeholder algebra")
 
